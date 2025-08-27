@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Elbow Method Visualization</title>
+  <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 40px; }
+    #container { max-width: 900px; margin: auto; }
+    #plots { display: flex; flex-direction: column; gap: 40px; }
+    #elbow-plot { margin-top: 40px; }
+    #reset-btn { margin-bottom: 20px; }
+  </style>
+</head>
+<body>
+  <div id="container">
+    <button id="reset-btn">Start Over</button>
+    <div id="plots">
+      <div id="scatter-plot"></div>
+      <div id="elbow-plot"></div>
+    </div>
+  </div>
+  <script>
+    // Utility functions
+    function randomPoints(n) {
+      return Array.from({length: n}, () => [Math.random() * 100, Math.random() * 100]);
+    }
+    function euclidean(a, b) {
+      return Math.sqrt((a[0]-b[0])**2 + (a[1]-b[1])**2);
+    }
+    function kmeans(points, k, maxIter=100) {
+      let centroids = points.slice(0, k).map(p => [...p]);
+      let assignments = Array(points.length).fill(0);
+      for (let iter = 0; iter < maxIter; iter++) {
+        // Assign points
+        for (let i = 0; i < points.length; i++) {
+          let dists = centroids.map(c => euclidean(points[i], c));
+          assignments[i] = dists.indexOf(Math.min(...dists));
+        }
+        // Update centroids
+        let newCentroids = Array(k).fill(0).map(() => [0,0]);
+        let counts = Array(k).fill(0);
+        for (let i = 0; i < points.length; i++) {
+          let a = assignments[i];
+          newCentroids[a][0] += points[i][0];
+          newCentroids[a][1] += points[i][1];
+          counts[a]++;
+        }
+        for (let j = 0; j < k; j++) {
+          if (counts[j] > 0) {
+            newCentroids[j][0] /= counts[j];
+            newCentroids[j][1] /= counts[j];
+          } else {
+            newCentroids[j] = points[Math.floor(Math.random()*points.length)];
+          }
+        }
+        if (JSON.stringify(centroids) === JSON.stringify(newCentroids)) break;
+        centroids = newCentroids;
+      }
+      return {centroids, assignments};
+    }
+    function inertia(points, centroids, assignments) {
+      let sum = 0;
+      for (let i = 0; i < points.length; i++) {
+        sum += euclidean(points[i], centroids[assignments[i]])**2;
+      }
+      return sum;
+    }
+    // Color palette
+    const COLORS = [
+      '#e6194b','#3cb44b','#ffe119','#4363d8','#f58231','#911eb4','#46f0f0','#f032e6',
+      '#bcf60c','#fabebe','#008080','#e6beff','#9a6324','#fffac8','#800000','#aaffc3',
+      '#808000','#ffd8b1','#000075','#808080','#ffffff','#000000'
+    ];
+    // State
+    let points = randomPoints(1000);
+    let selectedK = null;
+    let elbowData = [];
+    // Elbow method calculation
+    function computeElbow(points, maxK=10) {
+      let inertias = [];
+      for (let k = 1; k <= maxK; k++) {
+        let {centroids, assignments} = kmeans(points, k);
+        inertias.push(inertia(points, centroids, assignments));
+      }
+      return inertias;
+    }
+    function plotElbow(inertias) {
+      Plotly.newPlot('elbow-plot', [{
+        x: Array.from({length: inertias.length}, (_,i) => i+1),
+        y: inertias,
+        mode: 'lines+markers',
+        marker: {color: 'blue'},
+        line: {shape: 'spline'},
+        name: 'Inertia'
+      }], {
+        title: 'Elbow Method (Inertia vs k)',
+        xaxis: {title: 'k'},
+        yaxis: {title: 'Inertia'},
+        height: 400
+      });
+      // Re-attach click handler after re-plotting
+      document.getElementById('elbow-plot').on('plotly_click', function(e) {
+        let k = e.points[0].x;
+        selectedK = k;
+        plotScatter(points, k);
+      });
+    }
+    function plotScatter(points, k=null) {
+      let data = [];
+      let layout = {
+        title: k ? `K-Means Clustering (k=${k})` : 'Random Points',
+        xaxis: {title: 'X'},
+        yaxis: {title: 'Y'},
+        height: 500
+      };
+      if (k) {
+        let {centroids, assignments} = kmeans(points, k);
+        // Points by cluster
+        for (let i = 0; i < k; i++) {
+          let clusterPoints = points.filter((_,idx) => assignments[idx] === i);
+          data.push({
+            x: clusterPoints.map(p => p[0]),
+            y: clusterPoints.map(p => p[1]),
+            mode: 'markers',
+            marker: {color: COLORS[i%COLORS.length], size: 6},
+            name: `Cluster ${i+1}`
+          });
+          // Lines from centroid to points
+          let lines = clusterPoints.map(p => ({
+            x: [centroids[i][0], p[0]],
+            y: [centroids[i][1], p[1]],
+            mode: 'lines',
+            line: {color: COLORS[i%COLORS.length], width: 1},
+            showlegend: false
+          }));
+          data.push(...lines);
+        }
+        // Centroids
+        data.push({
+          x: centroids.map(c => c[0]),
+          y: centroids.map(c => c[1]),
+          mode: 'markers',
+          marker: {color: 'black', symbol: 'x', size: 14},
+          name: 'Centroids'
+        });
+      } else {
+        data = [{
+          x: points.map(p => p[0]),
+          y: points.map(p => p[1]),
+          mode: 'markers',
+          marker: {color: 'gray', size: 5},
+          name: 'Points'
+        }];
+      }
+      Plotly.newPlot('scatter-plot', data, layout);
+    }
+    function reset() {
+      points = randomPoints(1000);
+      selectedK = null;
+      elbowData = computeElbow(points, 10);
+      plotScatter(points);
+      plotElbow(elbowData);
+    }
+    // Initial render
+    reset();
+    // Elbow plot click handler
+    document.getElementById('elbow-plot').on('plotly_click', function(e) {
+      let k = e.points[0].x;
+      selectedK = k;
+      plotScatter(points, k);
+    });
+    // Reset button handler
+    document.getElementById('reset-btn').onclick = reset;
+    // Scatter plot click handler (optional: highlight point)
+    document.getElementById('scatter-plot').on('plotly_click', function(e) {
+      // Could highlight or show info about the clicked point
+    });
+  </script>
+</body>
+</html>
